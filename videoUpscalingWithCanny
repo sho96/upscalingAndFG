@@ -1,0 +1,206 @@
+import cv2
+import numpy as np
+from numba import jit
+
+def resize(img, dsize, mode):
+    return cv2.resize(img, dsize=dsize, interpolation=mode)
+def threshold(img, threshold):
+    return cv2.threshold(img, threshold, 255, type=cv2.THRESH_BINARY)[1]
+def blur(img, strength):
+    return cv2.blur(img, ksize=(strength, strength))
+def mask(img, mask):
+    return cv2.bitwise_and(img, img, mask=mask)
+def gray(img):
+    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+def sharpen(img):
+    kernel = np.array([[0, -1, 0],
+                   [-1, 5,-1],
+                   [0, -1, 0]])
+    return cv2.filter2D(src=img, ddepth=-1, kernel=kernel)
+def changeChannel(img, channelType):
+    return cv2.cvtColor(img, channelType)
+"""
+def upscale(img, targetRes):
+    #upscaled = resize(img, targetRes, cv2.INTER_LINEAR_EXACT)
+    upscaled = sharpen(resize(img, targetRes, cv2.INTER_LINEAR))
+    bilateralFiltered = cv2.bilateralFilter(upscaled, 9, 75, 75)
+    upscaledCanny = cv2.Canny(bilateralFiltered, 100, 100)
+    #upscaledCanny = cv2.Canny(upscaled, 100, 100)
+    resized = resize(img, targetRes, cv2.INTER_NEAREST)
+    cannymasked = mask(resized, upscaledCanny)
+    masked = mask(upscaled, cv2.bitwise_not(upscaledCanny))
+    result = masked + cannymasked
+    
+    return result
+    #return cannymasked
+def upscale(img, targetRes):
+    return sharpen(resize(img, targetRes, cv2.INTER_LINEAR))
+"""
+def upscale(img, targetRes):
+    upscaled = cv2.bilateralFilter(resize(img, targetRes, cv2.INTER_LINEAR_EXACT), 9, 75, 75)
+    canny = cv2.Canny(upscaled, 50, 50)
+    return changeChannel(canny, cv2.COLOR_GRAY2BGR) + upscaled
+def upscale(img, targetRes, threshold1 = 100, threshold2 = 100):
+    originalRes = (img.shape[1], img.shape[0])
+    targetRes = (3840, 2160)
+
+    upscaled = resize(img, targetRes, cv2.INTER_LINEAR)
+    bilateralFiltered = cv2.bilateralFilter(upscaled, 9, 75, 75)
+    upscaledCanny = cv2.Canny(bilateralFiltered, threshold1, threshold2)
+    nonUpscaled = resize(img, targetRes, cv2.INTER_NEAREST)
+    cannymasked = mask(nonUpscaled, upscaledCanny)
+    masked = mask(upscaled, cv2.bitwise_not(upscaledCanny))
+    result = masked + cannymasked
+    return result
+
+def upscale(img, ratio, sharpness=0.2):
+    targetRes = (int(img.shape[1] * ratio), int(img.shape[0] * ratio))
+    canny = cv2.Canny(img, 100,300, L2gradient=True)
+    resizedCanny = cv2.resize(canny, dsize=targetRes, interpolation=cv2.INTER_LINEAR)
+    ret, thresh = cv2.threshold(resizedCanny, 100, 255, cv2.THRESH_BINARY)
+    resized = cv2.resize(img, targetRes, interpolation=cv2.INTER_LANCZOS4)
+    maskedcanny = cv2.bitwise_and(resized, resized, mask=thresh)
+    maskedcanny = cv2.addWeighted(maskedcanny, 1-sharpness, np.zeros(maskedcanny.shape, dtype=maskedcanny.dtype), sharpness, 0)
+    invThresh = cv2.bitwise_not(thresh)
+    masked = cv2.bitwise_and(resized, resized, mask = invThresh)
+    #exportImg(maskedcanny, "maskedcanny")
+    return masked + maskedcanny
+
+def upscale(img, ratio, sharpness=0.2, sharpnessDetail=100, sharpnessThickness=180,  edgeAppearance = 0.5, debug=False):
+    targetRes = (int(img.shape[1] * ratio), int(img.shape[0] * ratio))
+    canny = cv2.Canny(img, sharpnessDetail,300, L2gradient=True)
+    resizedCanny = cv2.resize(canny, dsize=targetRes, interpolation=cv2.INTER_LINEAR)
+    ret, thresh = cv2.threshold(resizedCanny, sharpnessThickness, 255, cv2.THRESH_BINARY)
+    resized = cv2.resize(img, targetRes, interpolation=cv2.INTER_LANCZOS4)
+    #resized = cv2.bilateralFilter(resized, 1,75,75)
+    resizedforcanny = cv2.blur(resized, (9,9))
+    #exportImg(resized, "resized")
+    maskedcanny = cv2.bitwise_and(resizedforcanny, resizedforcanny, mask=thresh)
+    maskedcanny = cv2.addWeighted(maskedcanny, 1-sharpness, np.zeros(maskedcanny.shape, dtype=maskedcanny.dtype), sharpness, 0)
+    invThresh = cv2.bitwise_not(thresh)
+    masked = cv2.bitwise_and(resized, resized, mask = invThresh)
+    #if debug:
+    #    exportImg(maskedcanny, "maskedcanny")
+    applyingPixes = np.where(~(
+        (maskedcanny[:, :, 0] == 0) &
+        (maskedcanny[:,:,1] == 0) &
+        (maskedcanny[:,:,2] == 0)
+    ))
+    result = np.zeros((targetRes[1], targetRes[0], 3))
+    result[applyingPixes] = (maskedcanny[applyingPixes]*edgeAppearance + resized[applyingPixes]*(1-edgeAppearance))
+    result += masked
+    return result/255
+
+def exportImg(img, filename="exported"):
+    cv2.imwrite(f"/Users/test/Desktop/{filename}.png", img)
+
+
+def upscale(img, ratio, edgeAppearance = 0.95, sharpnessDetail=100, highFreqDetail = 100):
+    targetRes = (int(img.shape[1] * ratio), int(img.shape[0] * ratio))
+    upscaled = cv2.resize(img, dsize=targetRes, interpolation=cv2.INTER_LINEAR)
+    upscaled = cv2.cvtColor(upscaled, cv2.COLOR_BGR2HSV)
+    kernel = np.array([
+        [0, -1, 0],
+        [-1, 5, -1],
+        [0, -1, 0]
+    ])
+    upscaledforcanny = cv2.filter2D(upscaled, ddepth=-1, kernel=kernel)
+    #canny = cv2.Canny(upscaledforcanny, sharpnessDetail, sharpnessDetail+highFreqDetail, L2gradient=True)
+    canny = cv2.Canny(upscaled, sharpnessDetail, sharpnessDetail+highFreqDetail, L2gradient=True)
+    exportImg(canny, "canny")
+    edgePixels = np.where(canny == 255)
+    upscaled[edgePixels][:, 2] = np.array(upscaled[edgePixels][:, 2] * edgeAppearance, dtype=np.uint8)
+    edited1 = upscaled[edgePixels]
+    edited1[:, 2] = 0
+    edited2 = upscaled[edgePixels]*edgeAppearance
+    edited2[:, 0:2] = 0
+    edited = edited1 + edited2
+    upscaled[edgePixels] = edited
+    upscaled = cv2.cvtColor(upscaled, cv2.COLOR_HSV2BGR)
+    return upscaled
+
+
+def maybe(img, ratio):
+    targetRes = (int(img.shape[1] * ratio), int(img.shape[0] * ratio))
+    resized = cv2.resize(img, dsize=targetRes, interpolation=cv2.INTER_NEAREST)
+    return cv2.bilateralFilter(resized, 3, 75, 75)
+
+def edgesheavy(img, targetResolution):
+    resized = cv2.resize(img, dsize=targetResolution, interpolation=cv2.INTER_LINEAR)
+    canny = cv2.Canny(resized, 75, 300)
+    #exportImg(canny)
+    shifted = np.roll(resized, -2, axis=0)
+    shifted[-2:] = 0
+    shifted = np.roll(shifted, -1, axis=1)
+    shifted[:, -1:] = 0
+    maskedcanny = cv2.bitwise_and(shifted, shifted, mask=canny)
+    masked = cv2.bitwise_and(resized, resized, mask=cv2.bitwise_not(canny))
+    result = masked + maskedcanny
+    return result
+
+def edges(img, targetResolution, sharpnessDetail, sharpnessThickness) -> np.ndarray:
+    resized = cv2.resize(img, dsize=targetResolution, interpolation=cv2.INTER_NEAREST)
+    canny = cv2.Canny(img, sharpnessDetail,300, L2gradient=True)
+    resizedCanny = cv2.resize(canny, dsize=targetResolution, interpolation=cv2.INTER_LINEAR)
+    ret, canny = cv2.threshold(resizedCanny, sharpnessThickness, 255, cv2.THRESH_BINARY)
+    shifted = np.roll(resized, -2, axis=0)
+    shifted[-2:] = 0
+    shifted = np.roll(shifted, -1, axis=1)
+    shifted[:, -1:] = 0
+    maskedcanny = cv2.bitwise_and(shifted, shifted, mask=canny)
+    masked = cv2.bitwise_and(resized, resized, mask=cv2.bitwise_not(canny))
+    result = masked + maskedcanny
+    return result
+def luminanceUpscaling(img, targetRes):
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    grayUpscaled = cv2.resize(gray, dsize=targetRes, interpolation=cv2.INTER_LINEAR)
+    imgUpscaled = cv2.resize(img, dsize=targetRes, interpolation=cv2.INTER_LINEAR)
+    canny = cv2.Canny(grayUpscaled, 10, 100)
+    shifted = np.roll(imgUpscaled, -2, axis=0)
+    shifted[-2:] = 0
+    shifted = np.roll(shifted, -1, axis=1)
+    shifted[:, -1:] = 0
+    cannyMasked = cv2.bitwise_and(shifted, shifted, mask=canny)
+    masked = cv2.bitwise_and(imgUpscaled, imgUpscaled, mask=cv2.bitwise_not(canny))
+    result = cv2.add(masked, cannyMasked)
+    return result
+
+def upscale(img, targetRes):
+    linear = cv2.resize(img, dsize=targetRes, interpolation=cv2.INTER_LANCZOS4)
+    #blurred = cv2.GaussianBlur(linear, (0,0), 4)
+    blurred = cv2.bilateralFilter(linear, 9, 75, 75)
+    return cv2.addWeighted(linear, 1.5, blurred, -0.5, 0)
+#cap = cv2.VideoCapture("/Users/test/Downloads/-vs-2-Splatoon-2-Final-Boss-and-Ending-Octo-Expansion-vidiget-dot-com-84972.mp4")
+#cap = cv2.VideoCapture("/Users/test/Desktop/vsCodeProjs/pythonFiles/upscalingAndStuffs/resources/extreme.mp4")
+#cap = cv2.VideoCapture("/Users/test/Desktop/BooyaBombRush.mp4")
+cap = cv2.VideoCapture("/Users/test/Desktop/vsCodeProjs/pythonFiles/upscalingAndStuffs/resources/splatoon3TurfWar.mp4")
+#cap = cv2.VideoCapture("/Users/test/Desktop/vsCodeProjs/pythonFiles/upscalingAndStuffs/resources/スプラ歴7年のキャラコンがエグい【Splatoon2】 (1).mp4")
+#cap.set(1, 18800)
+#cap.set(1, 25000)
+#cap.set(1, 33000)
+#cap.set(1, 1000)
+#cap.set(1, 2000)
+
+p720 = (1280, 720)
+p1080 = (1920, 1080)
+p1440 = (2560, 1440)
+p2160 = (3840, 2160)
+
+#cap = cv2.VideoCapture(0)
+while True:
+    ret, frame = cap.read()
+    cap.read()
+    #frame = cv2.imread("/Users/test/Desktop/vsCodeProjs/pythonFiles/upscalingAndStuffs/resources/fortnite3.png")
+    frame = cv2.resize(frame, dsize=p720)
+    #upscaled = upscale(frame, ratio=1.5, edgeAppearance=0.75, sharpnessDetail=100, highFreqDetail=200)
+    #upscaled = edges(frame, p1440, 75, 150)
+    #upscaled = edgesheavy(frame, (1536, 864))
+    #upscaled = maybe(frame, 1.5)
+    upscaled = upscale(frame, p1080)
+    #upscaled1 = luminanceUpscaling(upscaled, p2160)
+    cv2.imshow("original", frame)
+    cv2.imshow("upscaled", upscaled)
+    #cv2.imshow("upscaled1", upscaled1)
+    if ord('q') == cv2.waitKey(1):
+        break
+    #print("frame")
